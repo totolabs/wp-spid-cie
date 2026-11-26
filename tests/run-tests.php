@@ -12,6 +12,7 @@ $tests = [
     'cie-key-autogeneration-guard',
     'cie-key-resolution-integrity',
     'cie-key-runtime-failclosed',
+    'cie-userinfo-claim-precedence',
     'cie-userinfo-signature',
     'cie-userinfo-subject-binding',
     'disclaimer-defaults',
