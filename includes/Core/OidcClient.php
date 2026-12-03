@@ -8,6 +8,13 @@ defined( 'ABSPATH' ) || exit;
  * @package WP_SPID_CIE_OIDC
  */
 class WP_SPID_CIE_OIDC_OidcClient {
+    /**
+     * Claim di protocollo per cui vale solo l'ID Token validato: la UserInfo non li sovrascrive e non li
+     * introduce se l'ID Token non li ha (acr diventa last_id_token_acr a valle). Il sub e' gestito a parte,
+     * dal ripristino esistente. Unico punto di estensione per altri claim di protocollo.
+     */
+    const ID_TOKEN_PROTOCOL_CLAIMS = ['iss', 'aud', 'exp', 'iat', 'nonce', 'acr', 'auth_time'];
+
     private $pkce;
     private $stateStore;
     private $tokenValidator;
@@ -213,6 +220,14 @@ class WP_SPID_CIE_OIDC_OidcClient {
         if (!empty($payload['sub'])) {
             // sub autoritativo dall'id_token, non sovrascrivibile dalla userinfo
             $claims['sub'] = $payload['sub'];
+        }
+        // Claim di protocollo: autoritativo l'ID Token validato; se l'ID Token non li ha, la UserInfo non li introduce.
+        foreach (self::ID_TOKEN_PROTOCOL_CLAIMS as $protocolClaim) {
+            if (array_key_exists($protocolClaim, $payload)) {
+                $claims[$protocolClaim] = $payload[$protocolClaim];
+            } else {
+                unset($claims[$protocolClaim]);
+            }
         }
 
         return [
