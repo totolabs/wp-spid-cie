@@ -346,18 +346,61 @@ $claimCase('N21', ['exp' => null], 'exp_missing');
 $claimCase('N22', ['iat' => $NOW + 61], 'iat_future');
 // N23 iat assente
 $claimCase('N23', ['iat' => null], 'iat_missing');
-// N24 exp/iat di tipo non intero (restrizione dichiarata del profilo del plugin)
+// N24 exp/iat di tipo non numerico. I float (NumericDate RFC 7519) sono coperti dal blocco NUM.
 $claimCase('N24 [exp stringa]', ['exp' => (string) ($NOW + 300)], 'invalid_claim_type');
-// Float non intero: json_encode scrive un float intero (es. 1.0) come intero, che non sarebbe un caso float.
-$claimCase('N24 [exp float]', ['exp' => $NOW + 300.5], 'invalid_claim_type');
 $claimCase('N24 [iat stringa]', ['iat' => (string) $NOW], 'invalid_claim_type');
-$claimCase('N24 [iat float]', ['iat' => $NOW + 0.5], 'invalid_claim_type');
 $claimCase('N24 [exp booleano]', ['exp' => true], 'invalid_claim_type');
 // N25 nbf futuro oltre lo skew (R1)
 $claimCase('N25', ['nbf' => $NOW + 61], 'nbf_future');
-// N26 nbf non intero (R1)
+// N26 nbf non numerico (R1). Il nbf float e' coperto dal blocco NUM.
 $claimCase('N26 [stringa]', ['nbf' => 'x'], 'invalid_claim_type');
-$claimCase('N26 [float]', ['nbf' => $NOW - 9.5], 'invalid_claim_type');
+
+// ===================== NUM. exp/iat/nbf come NumericDate (RFC 7519 par. 2: numero JSON, anche non intero) =====================
+// Il payload interno e' scritto come JSON GREZZO: json_encode non garantisce la forma lessicale dei float
+// (1.0 puo' uscire come 1) e non puo' produrre 1e400. json_decode restituisce cosi' esattamente il tipo voluto.
+// Ogni variante e' firmata davvero con la chiave OP: differisce dal caso base SOLO in exp/iat/nbf.
+$numPayload = static function (array $literals) use ($C): string {
+    $json = us_json(us_with($C, ['exp' => null, 'iat' => null, 'nbf' => null]));
+    $extra = '';
+    foreach ($literals as $k => $lit) { $extra .= ',"' . $k . '":' . $lit; }
+    return substr($json, 0, -1) . $extra . '}';
+};
+$numAccepted = static function (string $id, array $literals) use ($run, $accepted, $logger, $noLeak, $numPayload, $H, $OP): void {
+    $res = $run(us_jwe(us_jws($H, $numPayload($literals), $OP)));
+    $accepted($res, $id);
+    us_check($logger->lines === [], "$id: NumericDate valido accettato senza log.");
+    $noLeak($id);
+};
+$numRejected = static function (string $id, array $literals, string $reason) use ($run, $expect, $numPayload, $H, $OP): void {
+    $expect($id, $run(us_jwe(us_jws($H, $numPayload($literals), $OP))), 'oidc_userinfo_claims_invalid', $reason);
+};
+$EXP_OK = (string) ($NOW + 300);
+$IAT_OK = (string) $NOW;
+// Positivi
+$numAccepted('NUM-P1', ['iat' => sprintf('%d.5', $NOW - 6), 'exp' => sprintf('%d.5', $NOW + 300)]);
+$numAccepted('NUM-P2', ['iat' => sprintf('%d.5', $NOW + 59), 'exp' => $EXP_OK]);
+$numAccepted('NUM-P3', ['iat' => $IAT_OK, 'exp' => $EXP_OK, 'nbf' => sprintf('%d.25', $NOW - 10)]);
+$numAccepted('NUM-P4', ['iat' => $NOW . '.0', 'exp' => ($NOW + 300) . '.0']);
+// Bordi dello skew, con i confronti invariati (expired se now-skew >= exp; futuro se > now+skew).
+$numAccepted('NUM-B1 [iat float = now+60]', ['iat' => ($NOW + 60) . '.0', 'exp' => $EXP_OK]);
+$numAccepted('NUM-B1 [exp float = now-59.5]', ['iat' => $IAT_OK, 'exp' => sprintf('%d.5', $NOW - 60)]);
+$numAccepted('NUM-B1 [nbf float = now+60]', ['iat' => $IAT_OK, 'exp' => $EXP_OK, 'nbf' => ($NOW + 60) . '.0']);
+$numRejected('NUM-B1 [exp int = now-60]', ['iat' => $IAT_OK, 'exp' => (string) ($NOW - 60)], 'expired');
+$numRejected('NUM-B1 [exp float = now-60]', ['iat' => $IAT_OK, 'exp' => ($NOW - 60) . '.0'], 'expired');
+// Negativi
+$numRejected('NUM-N1', ['iat' => $IAT_OK, 'exp' => '"' . ($NOW + 300) . '"'], 'invalid_claim_type');
+$numRejected('NUM-N2', ['iat' => '"' . $NOW . '"', 'exp' => $EXP_OK], 'invalid_claim_type');
+$numRejected('NUM-N3', ['iat' => $IAT_OK, 'exp' => ($NOW - 120) . '.0'], 'expired');
+$numRejected('NUM-N4', ['iat' => sprintf('%d.5', $NOW + 120), 'exp' => $EXP_OK], 'iat_future');
+$numRejected('NUM-N5', ['iat' => $IAT_OK, 'exp' => $EXP_OK, 'nbf' => sprintf('%d.5', $NOW + 60)], 'nbf_future');
+foreach ([['bool', 'true'], ['null', 'null'], ['array', '[' . ($NOW + 300) . ']'], ['object', '{"v":' . ($NOW + 300) . '}']] as [$label, $lit]) {
+    $numRejected("NUM-N6 [exp $label]", ['iat' => $IAT_OK, 'exp' => $lit], 'invalid_claim_type');
+}
+// Guardia is_finite: 1e400 decodifica a INF, un exp "mai scaduto". Deve restare rifiutato.
+$numRejected('NUM-N7 [exp 1e400]', ['iat' => $IAT_OK, 'exp' => '1e400'], 'invalid_claim_type');
+$numRejected('NUM-N7 [exp -1e400]', ['iat' => $IAT_OK, 'exp' => '-1e400'], 'invalid_claim_type');
+$numRejected('NUM-N7 [iat -1e400]', ['iat' => '-1e400', 'exp' => $EXP_OK], 'invalid_claim_type');
+$numRejected('NUM-N7 [nbf -1e400]', ['iat' => $IAT_OK, 'exp' => $EXP_OK, 'nbf' => '-1e400'], 'invalid_claim_type');
 // N27 firma e claim validi, sub non coincidente: blocco H-UI-1, raggiunto solo dietro la firma
 foreach ([['diverso', $OTHER_SUB, 'mismatch'], ['assente', null, 'missing'], ['vuoto', '', 'empty']] as [$label, $value, $reason]) {
     $claims = $value === null ? us_with($C, ['sub' => null]) : us_with($C, ['sub' => $value]);
