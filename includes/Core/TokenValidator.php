@@ -220,13 +220,15 @@ class WP_SPID_CIE_OIDC_TokenValidator {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'invalid_claim_type', $correlationId);
         }
 
-        // 11-13. exp/iat obbligatori, nbf se presente. is_int e' una restrizione del profilo del plugin.
+        // 11-13. exp/iat obbligatori, nbf se presente. Tipo: NumericDate (RFC 7519 par. 2), cioe' numero JSON
+        // intero o non intero; si rifiutano stringhe (anche numeriche), bool, null, array, oggetti e float non
+        // finiti (1e400 decodifica a INF: un exp "mai scaduto"). Confronti numerici senza troncare i decimali.
         $now = $this->currentTime();
         $skew = self::USERINFO_CLOCK_SKEW;
         if (!array_key_exists('exp', $payload)) {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'exp_missing', $correlationId);
         }
-        if (!is_int($payload['exp'])) {
+        if (!$this->isNumericDate($payload['exp'])) {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'invalid_claim_type', $correlationId);
         }
         if (($now - $skew) >= $payload['exp']) {
@@ -235,14 +237,14 @@ class WP_SPID_CIE_OIDC_TokenValidator {
         if (!array_key_exists('iat', $payload)) {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'iat_missing', $correlationId);
         }
-        if (!is_int($payload['iat'])) {
+        if (!$this->isNumericDate($payload['iat'])) {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'invalid_claim_type', $correlationId);
         }
         if ($payload['iat'] > ($now + $skew)) {
             return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'iat_future', $correlationId);
         }
         if (array_key_exists('nbf', $payload)) {
-            if (!is_int($payload['nbf'])) {
+            if (!$this->isNumericDate($payload['nbf'])) {
                 return $this->rejectUserInfo('oidc_userinfo_claims_invalid', 'invalid_claim_type', $correlationId);
             }
             if ($payload['nbf'] > ($now + $skew)) {
@@ -251,6 +253,13 @@ class WP_SPID_CIE_OIDC_TokenValidator {
         }
 
         return $payload;
+    }
+
+    /**
+     * NumericDate RFC 7519: numero JSON intero o float finito.
+     */
+    private function isNumericDate($value): bool {
+        return is_int($value) || (is_float($value) && is_finite($value));
     }
 
     /**
